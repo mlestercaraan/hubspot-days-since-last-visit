@@ -30,7 +30,7 @@ PROPERTIES_URL = f"{HUBSPOT_API_BASE}/crm/v3/properties/contacts"
 
 PROPERTIES_TO_CREATE = [
     {
-        "name": "date_of_last_visit",
+        "name": "last_visit_date",
         "label": "Date of Last Visit",
         "type": "date",
         "fieldType": "date",
@@ -44,6 +44,19 @@ PROPERTIES_TO_CREATE = [
         "fieldType": "number",
         "groupName": "contactinformation",
         "description": "Calculated number of days since the contact last visited.",
+    },
+    {
+        "name": "last_visit_status",
+        "label": "Last Visit Status",
+        "type": "enumeration",
+        "fieldType": "select",
+        "groupName": "contactinformation",
+        "description": "Calculated visit status based on days_since_last_visit.",
+        "options": [
+            {"label": "Recent", "value": "Recent", "displayOrder": 0, "hidden": False},
+            {"label": "Needs follow-up", "value": "Needs follow-up", "displayOrder": 1, "hidden": False},
+            {"label": "Overdue", "value": "Overdue", "displayOrder": 2, "hidden": False},
+        ],
     },
 ]
 

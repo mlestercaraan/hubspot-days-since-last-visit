@@ -1,9 +1,14 @@
 """
 update_days_since_last_visit.py
 
-Reads the `date_of_last_visit` property from every HubSpot contact that has it,
-calculates the number of days since that date (relative to today), and writes the
-result into the `days_since_last_visit` number property.
+Reads the `last_visit_date` property from every HubSpot contact that has it,
+calculates the number of days since that date (relative to today), and writes
+both `days_since_last_visit` and `last_visit_status` for that contact.
+
+Status buckets:
+  0-30 days  -> recent
+  31-60 days -> needs_follow_up
+  61+ days   -> overdue
 
 Contacts are processed in pages of 100 and updated via the CRM v3 batch endpoint.
 """
@@ -20,6 +25,7 @@ import requests
 # ---------------------------------------------------------------------------
 DATE_PROPERTY = "last_visit_date"
 DAYS_PROPERTY = "days_since_last_visit"
+STATUS_PROPERTY = "last_visit_status"
 
 HUBSPOT_API_BASE = "https://api.hubapi.com"
 SEARCH_URL = f"{HUBSPOT_API_BASE}/crm/v3/objects/contacts/search"
@@ -116,6 +122,17 @@ def calculate_days_since(last_visit_date: date) -> int:
     return delta.days
 
 
+def get_status_from_days(days: int) -> str | None:
+    """Map a days count to the appropriate last_visit_status bucket."""
+    if days is None or days < 0:
+        return None
+    if days <= 30:
+        return "Recent"
+    if days <= 60:
+        return "Needs follow-up"
+    return "Overdue"
+
+
 # ---------------------------------------------------------------------------
 # HubSpot search
 # ---------------------------------------------------------------------------
@@ -143,7 +160,7 @@ def search_contacts_with_last_visit(token: str) -> list[dict]:
                     ]
                 }
             ],
-            "properties": [DATE_PROPERTY, DAYS_PROPERTY],
+            "properties": [DATE_PROPERTY, DAYS_PROPERTY, STATUS_PROPERTY],
             "limit": PAGE_LIMIT,
         }
         if after:
@@ -180,24 +197,27 @@ def search_contacts_with_last_visit(token: str) -> list[dict]:
 # Build update list
 # ---------------------------------------------------------------------------
 
-def build_updates(contacts: list[dict]) -> tuple[list[dict], int, int]:
+def build_updates(contacts: list[dict]) -> tuple[list[dict], int, int, dict]:
     """
     Inspect each contact and decide whether an update is needed.
 
     Returns:
-        updates       - list of {"id": ..., "properties": {DAYS_PROPERTY: ...}}
-        skipped_count - contacts whose value is already current
-        invalid_count - contacts with unparseable dates
+        updates        - list of {"id": ..., "properties": {...}}
+        skipped_count  - contacts whose values are already current
+        invalid_count  - contacts with unparseable or negative-day dates
+        status_counts  - breakdown of updated contacts by status bucket
     """
     updates: list[dict] = []
     skipped = 0
     invalid = 0
+    status_counts: dict[str, int] = {"Recent": 0, "Needs follow-up": 0, "Overdue": 0}
 
     for contact in contacts:
         contact_id = contact.get("id")
         props = contact.get("properties", {})
         raw_date = props.get(DATE_PROPERTY)
         raw_days = props.get(DAYS_PROPERTY)
+        raw_status = props.get(STATUS_PROPERTY)
 
         last_visit = parse_hubspot_date(raw_date)
         if last_visit is None:
@@ -207,24 +227,35 @@ def build_updates(contacts: list[dict]) -> tuple[list[dict], int, int]:
 
         new_days = calculate_days_since(last_visit)
 
-        # Skip if the stored value is already correct
+        if new_days < 0:
+            log.warning("Contact %s: date is in the future (%d days) - skipping", contact_id, new_days)
+            invalid += 1
+            continue
+
+        new_status = get_status_from_days(new_days)
+
+        # Check if both stored values are already correct
+        days_current = False
         if raw_days is not None:
             try:
-                current_days = int(float(str(raw_days)))
-                if current_days == new_days:
-                    skipped += 1
-                    continue
+                days_current = int(float(str(raw_days))) == new_days
             except ValueError:
-                pass  # stored value is malformed; overwrite it
+                pass
 
-        updates.append(
-            {
-                "id": contact_id,
-                "properties": {DAYS_PROPERTY: str(new_days)},
-            }
-        )
+        status_current = raw_status == new_status
 
-    return updates, skipped, invalid
+        if days_current and status_current:
+            skipped += 1
+            continue
+
+        update_props = {DAYS_PROPERTY: str(new_days)}
+        if new_status:
+            update_props[STATUS_PROPERTY] = new_status
+            status_counts[new_status] += 1
+
+        updates.append({"id": contact_id, "properties": update_props})
+
+    return updates, skipped, invalid, status_counts
 
 
 # ---------------------------------------------------------------------------
@@ -307,20 +338,22 @@ def main() -> None:
         log.info("No contacts to process. Exiting.")
         return
 
-    updates, skipped, invalid = build_updates(contacts)
-    log.info(
-        "Contacts to update: %d | already current (skipped): %d | invalid date (skipped): %d",
-        len(updates),
-        skipped,
-        invalid,
-    )
+    updates, skipped, invalid, status_counts = build_updates(contacts)
+    log.info("Contacts to update:  %d", len(updates))
+    log.info("Skipped (current):   %d", skipped)
+    log.info("Skipped (invalid):   %d", invalid)
 
     if not updates:
         log.info("Nothing to update. All values are already current.")
         return
 
     total_updated = batch_update_contacts(updates, token)
+
     log.info("=== Done. Updated %d contact(s). ===", total_updated)
+    log.info("Status counts:")
+    log.info("  Recent:          %d", status_counts["Recent"])
+    log.info("  Needs follow-up: %d", status_counts["Needs follow-up"])
+    log.info("  Overdue:         %d", status_counts["Overdue"])
 
 
 if __name__ == "__main__":

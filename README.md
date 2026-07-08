@@ -1,6 +1,6 @@
 # hubspot-days-since-last-visit
 
-A daily Python automation that reads the `date_of_last_visit` property from every HubSpot contact that has it, calculates the number of days since that date, and writes the result into the `days_since_last_visit` number property.
+A daily Python automation that reads the `last_visit_date` property from every HubSpot contact that has it, calculates the number of days since that date, and writes both `days_since_last_visit` and `last_visit_status` for each contact.
 
 This automation exists because HubSpot calculation properties are not available on all accounts. It replicates that behavior using a scheduled GitHub Actions workflow and the HubSpot CRM v3 API.
 
@@ -10,10 +10,25 @@ This automation exists because HubSpot calculation properties are not available 
 
 | Property name | Type | Purpose |
 |---|---|---|
-| `date_of_last_visit` | Date picker | Stores the date of the contact's last visit |
+| `last_visit_date` | Date picker | Stores the date of the contact's last visit |
 | `days_since_last_visit` | Number | Stores the calculated days since that date |
+| `last_visit_status` | Dropdown select | Stores the visit status bucket |
 
 If these properties do not yet exist in your portal, see [Creating properties](#creating-properties) below.
+
+---
+
+## Status logic
+
+After calculating `days_since_last_visit`, the script automatically sets `last_visit_status`:
+
+| Days since last visit | Status value | Label |
+|---|---|---|
+| 0 to 30 days | `recent` | Recent |
+| 31 to 60 days | `needs_follow_up` | Needs follow-up |
+| 61+ days | `overdue` | Overdue |
+
+`last_visit_status` is updated on the same schedule as `days_since_last_visit`. It is not updated in real time when `last_visit_date` changes (the Cloudflare Worker handles real-time updates for both fields).
 
 ---
 
@@ -32,14 +47,14 @@ When creating your private app in HubSpot, enable these scopes:
 
 ## Creating properties
 
-If the two properties do not already exist in your HubSpot portal, run the optional helper script once:
+If the three properties do not already exist in your HubSpot portal, run the optional helper script once:
 
 ```bash
 export HUBSPOT_ACCESS_TOKEN=your_private_app_token_here
 python create_properties.py
 ```
 
-This creates both properties under the **Contact information** group. It is safe to run multiple times - it skips any property that already exists.
+This creates all three properties under the **Contact information** group. It is safe to run multiple times - it skips any property that already exists.
 
 ---
 
@@ -87,14 +102,20 @@ Sample output:
 ```
 2026-07-09 08:00:01  INFO      === HubSpot days_since_last_visit updater starting ===
 2026-07-09 08:00:01  INFO      Today: 2026-07-09
-2026-07-09 08:00:01  INFO      Fetching contacts with date_of_last_visit set...
+2026-07-09 08:00:01  INFO      Fetching contacts with last_visit_date set...
 2026-07-09 08:00:02  INFO      Page 1: fetched 100 contact(s) (total so far: 100)
 2026-07-09 08:00:03  INFO      Page 2: fetched 47 contact(s) (total so far: 147)
 2026-07-09 08:00:03  INFO      Total contacts found: 147
-2026-07-09 08:00:03  INFO      Contacts to update: 140 | already current (skipped): 7 | invalid date (skipped): 0
+2026-07-09 08:00:03  INFO      Contacts to update:  140
+2026-07-09 08:00:03  INFO      Skipped (current):   7
+2026-07-09 08:00:03  INFO      Skipped (invalid):   0
 2026-07-09 08:00:04  INFO      Batch [0:100]: updated 100 contact(s)
 2026-07-09 08:00:05  INFO      Batch [100:140]: updated 40 contact(s)
 2026-07-09 08:00:05  INFO      === Done. Updated 140 contact(s). ===
+2026-07-09 08:00:05  INFO      Status counts:
+2026-07-09 08:00:05  INFO        recent:          60
+2026-07-09 08:00:05  INFO        needs_follow_up: 45
+2026-07-09 08:00:05  INFO        overdue:         35
 ```
 
 ---
@@ -132,12 +153,19 @@ After the first manual run succeeds, the workflow will run automatically every d
 
 ## Verifying it worked in HubSpot
 
-1. Open any contact record that has a value in `date_of_last_visit`.
-2. Look for the `days_since_last_visit` property. It should now contain a number.
-3. If you cannot see `days_since_last_visit` on the contact sidebar, add it:
-   - Click the **Customize** option on the sidebar.
-   - Search for **Days Since Last Visit**.
-   - Drag it into your view and save.
+Open a contact that has `last_visit_date` populated and confirm the following:
+
+- [ ] `days_since_last_visit` contains a number
+- [ ] `last_visit_status` shows the correct bucket (Recent / Needs follow-up / Overdue)
+- [ ] The bucket matches the days count based on the logic table above
+- [ ] Both fields are visible on the contact profile sidebar
+
+To add a field to the contact sidebar if it is not already visible:
+
+1. Open any contact record.
+2. Click **Customize** on the sidebar panel.
+3. Search for the property name.
+4. Drag it into your view and save.
 
 ---
 
