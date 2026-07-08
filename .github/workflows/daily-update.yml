@@ -1,0 +1,29 @@
+name: Update HubSpot Days Since Last Visit
+
+on:
+  schedule:
+    # 22:15 UTC = 06:15 Manila time (UTC+8)
+    - cron: "15 22 * * *"
+  workflow_dispatch:
+
+jobs:
+  update:
+    name: Update days_since_last_visit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run updater script
+        env:
+          HUBSPOT_ACCESS_TOKEN: ${{ secrets.HUBSPOT_ACCESS_TOKEN }}
+        run: python update_days_since_last_visit.py
